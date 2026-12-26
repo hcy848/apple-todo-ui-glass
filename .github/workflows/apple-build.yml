@@ -1,0 +1,70 @@
+name: AppleTodo iPhone17 iOS27 Liquid Glass (Xcode 26)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: |
+          BEST=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$BEST" ]; then BEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1); fi
+          echo "选用: $BEST"
+          if [ -n "$BEST" ]; then sudo xcode-select -s "$BEST/Contents/Developer"; fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build iPhone17 / iOS27 native liquid glass IPA
+        run: |
+          set -o pipefail
+          xcodebuild -project AppleTodo.xcodeproj -scheme AppleTodo -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build_iphone \
+            TARGETED_DEVICE_FAMILY=1 \
+            IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build_iphone.log
+          APP="build_iphone/Build/Products/Release-iphoneos/AppleTodo.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string AppleTodo" "$APP/Info.plist" 2>/dev/null || true
+          if [ -f "$APP/PlugIns/AppleTodoLive.appex/Info.plist" ]; then
+            /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string AppleTodoLive" "$APP/PlugIns/AppleTodoLive.appex/Info.plist" 2>/dev/null || true
+          fi
+          echo "=== Info ==="
+          /usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist"
+          echo "=== 原生玻璃符号检查 ==="
+          nm -gU "$APP/AppleTodo" 2>/dev/null | grep -i "glassEffect\|UIGlassEffect" | head -5 || true
+          mkdir -p ipa_out/Payload
+          cp -R "$APP" ipa_out/Payload/
+          (cd ipa_out && /usr/bin/zip -qry ../AppleTodo_iPhone17_iOS27_Glass.ipa Payload)
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppleTodo-build-log
+          path: build_iphone.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppleTodo-iPhone17-iOS27-Glass-IPA
+          path: AppleTodo_iPhone17_iOS27_Glass.ipa
+          if-no-files-found: error
+          retention-days: 14
